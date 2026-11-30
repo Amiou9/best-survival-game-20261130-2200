@@ -27,6 +27,10 @@ cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
 
+// Ember Isle: refuse a bad screenshot before the dossier is built, instead of letting
+// buildDossier stop at its first refusal with no context of which file broke.
+validateShots(join(out, 'screenshots'));
+
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
 // files, in all, or a path under game/ over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
@@ -52,6 +56,36 @@ try {
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----
+
+/**
+ * Ember Isle's own pre-flight check: every screenshot in `dir` must be a real PNG or JPEG
+ * within the scorer's size cap. Reads only each file's first 8 bytes and its size, and
+ * throws naming the file that breaks the rule.
+ */
+function validateShots(dir: string): void {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const names = readdirSync(dir).sort().filter((name) => !name.startsWith('.'));
+  // The gate wants 3 or 4 screenshots, the first by name the cover.
+  if (names.length < 3 || names.length > 4) {
+    throw new Error(`screenshots/ holds ${names.length} images (need 3 or 4)`);
+  }
+  for (const name of names) {
+    const path = join(dir, name);
+    if (!lstatSync(path).isFile()) throw new Error(`screenshots/${name} is not a file`);
+    const bytes = lstatSync(path).size;
+    if (bytes > 262144) throw new Error(`screenshots/${name} is ${bytes} bytes (max 262144)`);
+    const head = Buffer.alloc(8);
+    const fd = openSync(path, 'r');
+    try {
+      readSync(fd, head, 0, 8, 0);
+    } finally {
+      closeSync(fd);
+    }
+    if (!head.equals(png) && !(head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff)) {
+      throw new Error(`screenshots/${name} is neither a PNG nor a JPEG`);
+    }
+  }
+}
 
 /**
  * Every refusal buildDossier would make of `dir` under `caps`, one line each, where buildDossier itself stops at the
